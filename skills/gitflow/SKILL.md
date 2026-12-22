@@ -167,7 +167,9 @@ gh pr view ABC-123 --json state,mergeable,mergeStateStatus,reviewDecision
 `--rebase` replays the ticket's commits onto production with no merge commit,
 and GitHub marks the PR merged. The commits get new SHAs, so the local ticket
 branch no longer looks contained in production - `closed` compares by patch and
-copes with that. A squash would not: its one commit matches none of the ticket's,
+copes with that, also when the lines around an edit changed before the rebase. An
+edit changed while resolving a conflict still counts as unmerged. A squash would
+not work either: its one commit matches none of the ticket's,
 and `closed` would take the whole ticket for unmerged work.
 
 When GitHub refuses because the branch cannot be rebased, the ticket conflicts

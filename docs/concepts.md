@@ -64,7 +64,8 @@ cherry-pick. Finishing a conflicted sync is what they are still needed for; see
 The diagram draws step 6 as a merge because that is what Mermaid can express.
 GitHub rebases, so production ends up carrying the ticket's own commits with no
 merge commit. They are copies with new SHAs, which is why `closed` compares
-commits by patch, and why a squash merge, which leaves one commit matching none
+commits by patch, if need be without the lines around each edit, which a rebase
+may have changed, and why a squash merge, which leaves one commit matching none
 of them, makes it take the ticket for unmerged work.
 
 Before 0.0.4 step 6 was a `deployable` stage that rebased production on your

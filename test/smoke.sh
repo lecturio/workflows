@@ -193,6 +193,99 @@ check "closed reports success" yes "`says 'BUILD SUCCESS'`"
 check "closed deletes the ticket locally" 1 "`git rev-parse -q --verify ABC-123 >/dev/null; echo $?`"
 check "closed deletes the ticket on origin" 1 "`git rev-parse -q --verify origin/ABC-123 >/dev/null; echo $?`"
 
+#
+# closed against bookmarks a rebase has left behind. Production changes the line
+# next to the ticket's edit after the ticket was synced, so the ticket's commit
+# lands with other context than the one the bookmark holds. Each fixture edits a
+# file of its own; stdin is /dev/null, because closed asks when it has a
+# terminal and this run may have one.
+#
+
+# $1 - ticket, $2 - its file: one commit changing line 2, synced to staging
+synced_ticket() {
+	git checkout -q master
+	printf 'one\ntwo\nthree\n' > "$2"
+	git add "$2"
+	git commit -qm "$2"
+	git push -q origin master
+	git checkout -q staging
+	git cherry-pick master >/dev/null
+	git push -q origin staging
+	git checkout -q master
+	stage "$1" in-progress
+	printf 'one\nticket\nthree\n' > "$2"
+	git commit -qam "$1 work" --date="2001-02-03T04:05:06Z"
+	git push -q origin "$1"
+	stage "$1" to-staging -m "sync $1"
+	git push -q origin staging
+}
+
+# $1 - ticket, $2 - its file, $3 - what its line reads once production's change
+# to line 1 is in and the conflict is resolved. Rebased, pushed and rebase-merged.
+rebase_and_merge() {
+	git checkout -q master
+	printf 'production\ntwo\nthree\n' > "$2"
+	git commit -qam "production changes $2"
+	git push -q origin master
+	git checkout -q "$1"
+	git rebase master >/dev/null 2>&1
+	printf 'production\n%s\nthree\n' "$3" > "$2"
+	git add "$2"
+	GIT_EDITOR=true git rebase --continue >/dev/null 2>&1
+	git push -q --force origin "$1"
+	git checkout -q master
+	GIT_COMMITTER_DATE="2001-01-01T00:00:00Z" git cherry-pick "origin/master..$1" >/dev/null
+	git push -q origin master
+}
+
+# $1 - ticket: how many of its branches exist, here and on origin
+branches_of() {
+	echo `git branch --list "$1*" | wc -l` `git ls-remote --heads origin "$1*" | wc -l`
+}
+
+synced_ticket CTX-1 ctx1.txt
+rebase_and_merge CTX-1 ctx1.txt ticket
+check "the rebased ticket is on production" "CTX-1 work" "`git log -1 --format=%s origin/master`"
+check "the bookmark's patch is not, its context changed" 1 "`git cherry origin/master CTX-1-track-1 | grep -c '^+'`"
+check "the ticket and its bookmark are there to delete" "2 2" "`branches_of CTX-1`"
+stage CTX-1 closed </dev/null
+check "closed takes a rebased bookmark for merged" 0 "$STATUS"
+check "closed deletes the ticket and its bookmark" "0 0" "`branches_of CTX-1`"
+
+synced_ticket CTX-2 ctx2.txt
+rebase_and_merge CTX-2 ctx2.txt ticket
+git checkout -q CTX-2-track-1
+echo stray > stray.txt
+git add stray.txt
+git commit -qm "never merged"
+git checkout -q master
+stage CTX-2 closed </dev/null
+check "closed refuses a commit production has not got" 1 "$STATUS"
+check "closed names only the branch that holds it" yes "`says "Commits not in origin/master: CTX-2-track-1
+"`"
+check "closed deletes nothing over an unmerged commit" "2 2" "`branches_of CTX-2`"
+
+synced_ticket CTX-3 ctx3.txt
+rebase_and_merge CTX-3 ctx3.txt "ticket, resolved otherwise"
+check "the reworked ticket is on production" "CTX-3 work" "`git log -1 --format=%s origin/master`"
+stage CTX-3 closed </dev/null
+check "closed refuses an edit changed in the resolution" 1 "$STATUS"
+check "closed names the bookmark holding the first edit" yes "`says 'Commits not in origin/master: CTX-3-track-1 origin/CTX-3-track-1'`"
+check "closed deletes nothing over a changed edit" "2 2" "`branches_of CTX-3`"
+
+# the same edit by the same author, made on production at another time
+synced_ticket CTX-4 ctx4.txt
+git checkout -q master
+printf 'production\ntwo\nthree\n' > ctx4.txt
+git commit -qam "production changes ctx4.txt"
+printf 'production\nticket\nthree\n' > ctx4.txt
+git commit -qam "the same edit" --date="2002-02-03T04:05:06Z"
+git push -q origin master
+stage CTX-4 closed </dev/null
+check "closed refuses when only a lookalike is on production" 1 "$STATUS"
+check "closed names the ticket the lookalike is not" yes "`says 'Commits not in origin/master: CTX-4 CTX-4-track-1 origin/CTX-4 origin/CTX-4-track-1'`"
+check "closed deletes nothing over a lookalike" "2 2" "`branches_of CTX-4`"
+
 stage ABC-123 nonsense
 check "an unknown stage is refused" 1 "$STATUS"
 

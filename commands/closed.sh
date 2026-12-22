@@ -57,12 +57,75 @@ __collect_ticket_branches() {
 }
 
 #
+# The patch id of each commit "git log" is asked for, with no context lines, as
+# "<patch id> <commit>". Every option a git configuration could set otherwise is
+# given here, so the ids do not depend on whose machine this is. --binary is for
+# binary files, which without it read "Binary files differ" whatever changed.
+#
+# $@ - what to log: options, revisions, paths
+#
+__context_free_patch_ids() {
+	(
+		set -o pipefail
+		git log --format='commit %H' --no-merges --no-show-signature --no-follow \
+			-p -U0 --inter-hunk-context=0 --full-diff --binary --no-color \
+			--no-ext-diff --no-textconv --no-renames --no-relative \
+			--src-prefix=a/ --dst-prefix=b/ --submodule=short \
+			--ignore-submodules=none --diff-algorithm=myers --indent-heuristic \
+			"$@" | git patch-id --stable
+	) 2>/dev/null
+}
+
+#
+# Whether production has this commit with other context around its edits. The
+# author email and date have to match as well: a rebase keeps both, and without
+# context a small edit is easily the same as an unrelated one.
+#
+# Only production's commits to the same files are read, and --full-history keeps
+# git from leaving out those behind a merge. Anything that fails is a no.
+#
+# $1 - commit
+# $2 - the range of production's commits to look in
+#
+__landed_with_other_context() {
+	local PATCH AUTHOR LANDED ID SHA FILE FILES=()
+
+	PATCH=`__context_free_patch_ids -1 "$1"` || return 1
+	PATCH="${PATCH%% *}"
+	AUTHOR=`git log -1 --no-show-signature --format='%at %ae' "$1" 2>/dev/null` || return 1
+	if [ -z "$PATCH" ] || [ -z "$AUTHOR" ]; then
+		return 1
+	fi
+
+	while IFS= read -r -d '' FILE; do
+		FILES+=(":(top,literal)$FILE")
+	done < <(git diff-tree -r -z --root --no-commit-id --name-only --no-renames "$1" 2>/dev/null)
+	if [ ${#FILES[@]} -eq 0 ]; then
+		return 1
+	fi
+
+	LANDED=`__context_free_patch_ids --full-history "$2" -- "${FILES[@]}"` || return 1
+	while read -r ID SHA; do
+		if [ "$ID" == "$PATCH" ] &&
+			[ "`git log -1 --no-show-signature --format='%at %ae' "$SHA" 2>/dev/null`" == "$AUTHOR" ]; then
+			return 0
+		fi
+	done < <(printf '%s\n' "$LANDED")
+	return 1
+}
+
+#
 # How many commits the branch has that production has not. Compared by patch
 # through "git cherry" and not by SHA: the ticket branch is rebased onto
 # production before it lands there, so its bookmarks hold the pre-rebase
 # commits and every one of them would otherwise read as unmerged. Production is
 # origin's copy, because an unpushed local production is exactly the case worth
 # asking about.
+#
+# That patch includes the lines around each edit, so it survives a rebase only
+# while they are unchanged. Once production has changed one of them, the
+# bookmark's commit and the one that landed no longer match, and what "git
+# cherry" calls unmerged is compared again without context.
 #
 # Everything it cannot vouch for counts as unmerged, since the answer decides
 # whether work is deleted unasked. "git cherry" walks past merge commits, and a
@@ -80,6 +143,7 @@ __collect_ticket_branches() {
 #
 __unmerged_commits() {
 	local REF="refs/heads/$1" PROD="refs/remotes/origin/$WF_PROD_BRANCH" PICKED MERGES
+	local BASE MARK SHA COUNT=0
 	if [ "$2" == "remote" ]; then
 		REF="refs/remotes/origin/$1"
 	fi
@@ -90,8 +154,18 @@ __unmerged_commits() {
 		return
 	fi
 
+	BASE=`git merge-base "$PROD" "$REF" 2>/dev/null`
+	while read -r MARK SHA; do
+		if [ "$MARK" != "+" ]; then
+			continue
+		fi
+		if [ -z "$BASE" ] || ! __landed_with_other_context "$SHA" "$BASE..$PROD"; then
+			COUNT=$((COUNT + 1))
+		fi
+	done < <(printf '%s\n' "$PICKED")
+
 	MERGES=`git rev-list --count --merges "$PROD..$REF" 2>/dev/null`
-	echo $(( `printf '%s\n' "$PICKED" | grep -c '^+'` + ${MERGES:-1} ))
+	echo $(( COUNT + ${MERGES:-1} ))
 }
 
 __collect_ticket_branches remote

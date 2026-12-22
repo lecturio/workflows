@@ -304,7 +304,11 @@ request not yet merged, or work that never landed, looks like:
 Only `y` or `Y` goes ahead; anything else deletes nothing and reports
 `BUILD FAILURE`. Commits are weighed by patch, so a rebase-merge on GitHub and
 the cherry-picks in `to-staging` do not make a branch look unmerged for having
-different SHAs than production. A squash merge does: its one commit matches none
+different SHAs than production. Nor does a rebase over a change next to the
+ticket's edits: a commit that matches only without the lines around its edits
+counts as merged when its author email and author date match too. An edit that was
+itself changed while resolving a conflict stays unmerged. A squash merge does make
+a branch look unmerged: its one commit matches none
 of the ticket's, so a squashed ticket is listed as unmerged. Merge commits are counted whole, since the patch
 comparison walks past them and a merge can carry a resolution that is in neither
 of its parents, and a comparison that cannot be made at all counts as unmerged. When there is no terminal to ask on — a script, a pipe, an agent — the
