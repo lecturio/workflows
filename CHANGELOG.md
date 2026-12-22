@@ -12,7 +12,8 @@ Current version: 0.0.4.SNAPSHOT
   commit matched nothing, and a run without a terminal ended there. A commit it
   calls unmerged is now compared again without context, and counts as merged
   only if a production commit with the same edit also has its author email and
-  author date. An edit changed while resolving the conflict still asks
+  author date. An edit changed while resolving the conflict still counts as
+  unmerged
 * `pr` is removed. It printed a GitHub compare URL and did nothing else;
   `gh pr create --base master` from the ticket branch opens the pull request
   itself. `gitflow ABC-123 pr` now fails with that command rather than the list
